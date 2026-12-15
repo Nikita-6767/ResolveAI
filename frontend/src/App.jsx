@@ -67,6 +67,7 @@ function Auth({ mode, onAuth }) {
             <div style={styles.authCard}>
                 <h1 style={styles.logoAuth}>✦ ResolveAI</h1>
                 <h2>{isLogin ? "Welcome Back!" : "Create Account"}</h2>
+
                 <p style={styles.mutedText}>
                     {isLogin
                         ? "Login to manage your complaints"
@@ -182,6 +183,7 @@ function ComplaintForm({ onComplaintAdded }) {
     return (
         <section style={styles.userCard}>
             <h2>Register New Complaint</h2>
+
             <p style={styles.mutedText}>
                 Submit your complaint and let AI help categorize it.
             </p>
@@ -255,6 +257,20 @@ function Dashboard({ onLogout }) {
     const isAdmin =
         String(user.role || "").toUpperCase() === "ADMIN";
 
+    // Normalize backend status for frontend display
+
+    const normalizeStatus = (status) => {
+        const value = String(status || "SUBMITTED").toUpperCase();
+
+        return value === "PENDING" ? "SUBMITTED" : value;
+    };
+
+    const displayStatus = (status) => {
+        return normalizeStatus(status) === "SUBMITTED"
+            ? "PENDING"
+            : normalizeStatus(status).replaceAll("_", " ");
+    };
+
     // LOAD COMPLAINTS
 
     const loadComplaints = async () => {
@@ -293,34 +309,46 @@ function Dashboard({ onLogout }) {
     // UPDATE STATUS
 
     const updateStatus = async (id) => {
-        const status = window.prompt(
-            "Enter status: PENDING, IN_PROGRESS, RESOLVED"
+    const status = window.prompt(
+        "Enter status: PENDING, IN_PROGRESS, RESOLVED, REJECTED"
+    );
+
+    if (!status) return;
+
+    let newStatus = status.trim().toUpperCase();
+
+    if (newStatus === "PENDING") {
+        newStatus = "SUBMITTED";
+    }
+
+    if (![
+        "SUBMITTED",
+        "IN_PROGRESS",
+        "RESOLVED",
+        "REJECTED"
+    ].includes(newStatus)) {
+        alert("Invalid status!");
+        return;
+    }
+
+    const remarks = window.prompt("Enter admin remarks (optional):") || "";
+
+    try {
+        await api.patch(`/complaints/${id}/status`, {
+            status: newStatus,
+            adminRemarks: remarks
+        });
+
+        alert("Complaint status and remarks updated successfully!");
+        await loadComplaints();
+
+    } catch (err) {
+        alert(
+            err.response?.data?.message ||
+            "Unable to update complaint status."
         );
-
-        if (!status) return;
-
-        const newStatus = status.trim().toUpperCase();
-
-        if (!["PENDING", "IN_PROGRESS", "RESOLVED"].includes(newStatus)) {
-            alert("Invalid status!");
-            return;
-        }
-
-        try {
-            await api.patch(`/complaints/${id}/status`, {
-                status: newStatus
-            });
-
-            alert("Complaint status updated successfully!");
-            await loadComplaints();
-
-        } catch (err) {
-            alert(
-                err.response?.data?.message ||
-                "Unable to update complaint status."
-            );
-        }
-    };
+    }
+};
 
     // ================= USER DASHBOARD =================
 
@@ -332,6 +360,7 @@ function Dashboard({ onLogout }) {
 
                     <div>
                         Welcome, {user.fullName || user.email}
+
                         <button
                             onClick={onLogout}
                             style={styles.logout}
@@ -369,7 +398,7 @@ function Dashboard({ onLogout }) {
                                 <p>{c.description}</p>
                                 <p>Category: {c.category || "N/A"}</p>
                                 <p>Priority: {c.priority || "N/A"}</p>
-                                <p>Status: {c.status || "PENDING"}</p>
+                                <p>Status: {displayStatus(c.status)}</p>
                             </div>
                         ))}
                     </section>
@@ -383,15 +412,19 @@ function Dashboard({ onLogout }) {
     const total = complaints.length;
 
     const pending = complaints.filter(
-        c => (c.status || "PENDING").toUpperCase() === "PENDING"
+        c => normalizeStatus(c.status) === "SUBMITTED"
     ).length;
 
     const progress = complaints.filter(
-        c => (c.status || "").toUpperCase() === "IN_PROGRESS"
+        c => normalizeStatus(c.status) === "IN_PROGRESS"
     ).length;
 
     const resolved = complaints.filter(
-        c => (c.status || "").toUpperCase() === "RESOLVED"
+        c => normalizeStatus(c.status) === "RESOLVED"
+    ).length;
+
+    const rejected = complaints.filter(
+        c => normalizeStatus(c.status) === "REJECTED"
     ).length;
 
     const stats = [
@@ -422,13 +455,20 @@ function Dashboard({ onLogout }) {
             icon: "✓",
             color: "#16a34a",
             background: "#dcfce7"
+        },
+        {
+            title: "Rejected",
+            value: rejected,
+            icon: "✕",
+            color: "#dc2626",
+            background: "#fee2e2"
         }
     ];
 
     // SEARCH AND FILTER
 
     const filteredComplaints = complaints.filter(c => {
-        const status = (c.status || "PENDING").toUpperCase();
+        const status = normalizeStatus(c.status);
 
         const matchesFilter =
             filter === "ALL" || status === filter;
@@ -440,7 +480,8 @@ function Dashboard({ onLogout }) {
             c.description
         ].join(" ").toLowerCase();
 
-        const matchesSearch = text.includes(search.toLowerCase());
+        const matchesSearch =
+            text.includes(search.toLowerCase());
 
         return matchesFilter && matchesSearch;
     });
@@ -460,9 +501,10 @@ function Dashboard({ onLogout }) {
                 {[
                     { name: "Dashboard", icon: "◫", filter: "ALL" },
                     { name: "All Complaints", icon: "📋", filter: "ALL" },
-                    { name: "Pending", icon: "⏳", filter: "PENDING" },
+                    { name: "Pending", icon: "⏳", filter: "SUBMITTED" },
                     { name: "In Progress", icon: "⚙️", filter: "IN_PROGRESS" },
-                    { name: "Resolved", icon: "✓", filter: "RESOLVED" }
+                    { name: "Resolved", icon: "✓", filter: "RESOLVED" },
+                    { name: "Rejected", icon: "✕", filter: "REJECTED" }
                 ].map(item => (
                     <button
                         key={item.name}
@@ -483,11 +525,15 @@ function Dashboard({ onLogout }) {
                 <div style={styles.sidebarBottom}>
                     <div style={styles.profileBox}>
                         <div style={styles.avatar}>A</div>
+
                         <div>
                             <strong>
                                 {user.fullName || "Administrator"}
                             </strong>
-                            <p style={styles.profileRole}>Administrator</p>
+
+                            <p style={styles.profileRole}>
+                                Administrator
+                            </p>
                         </div>
                     </div>
 
@@ -577,6 +623,11 @@ function Dashboard({ onLogout }) {
                             name: "Resolved",
                             value: resolved,
                             color: "#16a34a"
+                        },
+                        {
+                            name: "Rejected",
+                            value: rejected,
+                            color: "#dc2626"
                         }
                     ].map(item => (
                         <div key={item.name} style={styles.barRow}>
@@ -607,6 +658,7 @@ function Dashboard({ onLogout }) {
                     <div style={styles.tableHeader}>
                         <div>
                             <h2>Complaint Management</h2>
+
                             <p style={styles.mutedText}>
                                 Manage and monitor all user complaints.
                             </p>
@@ -628,18 +680,24 @@ function Dashboard({ onLogout }) {
                             value={filter}
                             onChange={e => {
                                 setFilter(e.target.value);
-                                setActivePage(
-                                    e.target.value === "ALL"
-                                        ? "All Complaints"
-                                        : e.target.value.replace("_", " ")
-                                );
+
+                                const names = {
+                                    ALL: "All Complaints",
+                                    SUBMITTED: "Pending",
+                                    IN_PROGRESS: "In Progress",
+                                    RESOLVED: "Resolved",
+                                    REJECTED: "Rejected"
+                                };
+
+                                setActivePage(names[e.target.value]);
                             }}
                             style={styles.filterSelect}
                         >
                             <option value="ALL">All Status</option>
-                            <option value="PENDING">Pending</option>
+                            <option value="SUBMITTED">Pending</option>
                             <option value="IN_PROGRESS">In Progress</option>
                             <option value="RESOLVED">Resolved</option>
+                            <option value="REJECTED">Rejected</option>
                         </select>
                     </div>
 
@@ -678,7 +736,7 @@ function Dashboard({ onLogout }) {
                                 <tbody>
                                     {filteredComplaints.map(c => {
                                         const status =
-                                            (c.status || "PENDING").toUpperCase();
+                                            normalizeStatus(c.status);
 
                                         const priority =
                                             (c.priority || "N/A").toUpperCase();
@@ -693,6 +751,7 @@ function Dashboard({ onLogout }) {
                                                     <strong>
                                                         {c.title || "Untitled"}
                                                     </strong>
+
                                                     <p style={styles.descriptionText}>
                                                         {(c.description || "").slice(0, 65)}
                                                     </p>
@@ -730,15 +789,19 @@ function Dashboard({ onLogout }) {
                                                                 ? "#dcfce7"
                                                                 : status === "IN_PROGRESS"
                                                                     ? "#dbeafe"
-                                                                    : "#fef3c7",
+                                                                    : status === "REJECTED"
+                                                                        ? "#fee2e2"
+                                                                        : "#fef3c7",
                                                         color:
                                                             status === "RESOLVED"
                                                                 ? "#166534"
                                                                 : status === "IN_PROGRESS"
                                                                     ? "#1d4ed8"
-                                                                    : "#92400e"
+                                                                    : status === "REJECTED"
+                                                                        ? "#b91c1c"
+                                                                        : "#92400e"
                                                     }}>
-                                                        {status.replace("_", " ")}
+                                                        {displayStatus(status)}
                                                     </span>
                                                 </td>
 
